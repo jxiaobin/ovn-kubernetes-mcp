@@ -15,7 +15,7 @@ func (s *MCPServer) GetPodLogs(ctx context.Context, req *mcp.CallToolRequest, in
 
 	// Match the pattern to the logs
 	lines, err := in.PatternParams.ExecuteWithMatch(func() ([]string, error) {
-		lines, err := s.clientSet.GetPodLogs(ctx, in.Namespace, in.Name, in.Container, in.Previous)
+		lines, err := s.clientSet().GetPodLogs(ctx, in.Namespace, in.Name, in.Container, in.Previous)
 		if err != nil {
 			return nil, err
 		}
@@ -34,7 +34,7 @@ func (s *MCPServer) GetPodLogs(ctx context.Context, req *mcp.CallToolRequest, in
 
 // ExecPod executes a command in a pod by name and namespace.
 func (s *MCPServer) ExecPod(ctx context.Context, req *mcp.CallToolRequest, in types.ExecPodParams) (*mcp.CallToolResult, types.ExecPodResult, error) {
-	stdout, stderr, err := s.clientSet.ExecPod(ctx, in.Name, in.Namespace, in.Container, in.Command)
+	stdout, stderr, err := s.clientSet().ExecPod(ctx, in.Name, in.Namespace, in.Container, in.Command)
 	if err != nil {
 		return nil, types.ExecPodResult{}, err
 	}

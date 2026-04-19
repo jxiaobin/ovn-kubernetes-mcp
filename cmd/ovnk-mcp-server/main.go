@@ -33,8 +33,8 @@ type MCPServerConfig struct {
 }
 
 // setupLiveCluster sets up the live cluster mode.
-func setupLiveCluster(serverCfg *MCPServerConfig, server *mcp.Server) {
-	k8sMcpServer, err := kubernetesmcp.NewMCPServer(serverCfg.Kubernetes)
+func setupLiveCluster(ctx context.Context, serverCfg *MCPServerConfig, server *mcp.Server) {
+	k8sMcpServer, err := kubernetesmcp.NewMCPServer(ctx, serverCfg.Kubernetes)
 	if err != nil {
 		log.Fatalf("Failed to create OVN-K MCP server: %v", err)
 	}
@@ -81,21 +81,21 @@ func main() {
 		&mcp.ServerOptions{HasTools: true},
 	)
 
+	// Create a context that can be cancelled to shutdown the server.
+	ctx, cancel := context.WithCancel(context.Background())
+
 	// Setup the MCP server based on the mode.
 	switch serverCfg.Mode {
 	case "live-cluster":
-		setupLiveCluster(serverCfg, ovnkMcpServer)
+		setupLiveCluster(ctx, serverCfg, ovnkMcpServer)
 	case "offline":
 		setupOffline(ovnkMcpServer)
 	case "dual":
-		setupLiveCluster(serverCfg, ovnkMcpServer)
+		setupLiveCluster(ctx, serverCfg, ovnkMcpServer)
 		setupOffline(ovnkMcpServer)
 	default:
 		log.Fatalf("Invalid mode: %s. Valid modes are: live-cluster, offline, dual", serverCfg.Mode)
 	}
-
-	// Create a context that can be cancelled to shutdown the server.
-	ctx, cancel := context.WithCancel(context.Background())
 
 	// Create a channel to receive signals to shutdown the server.
 	signalChan := make(chan os.Signal, 1)

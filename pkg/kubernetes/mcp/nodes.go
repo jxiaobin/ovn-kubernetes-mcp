@@ -56,7 +56,7 @@ func (s *MCPServer) DebugNode(ctx context.Context, req *mcp.CallToolRequest, in 
 		return nil, types.DebugNodeResult{}, err
 	}
 
-	stdout, stderr, err := s.clientSet.DebugNode(ctx, in.Name, in.Image, in.Command, in.HostPath, in.MountPath)
+	stdout, stderr, err := s.clientSet().DebugNode(ctx, in.Name, in.Image, in.Command, in.HostPath, in.MountPath)
 	if err != nil {
 		return nil, types.DebugNodeResult{}, err
 	}

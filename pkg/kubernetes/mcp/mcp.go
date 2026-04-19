@@ -1,7 +1,12 @@
 package mcp
 
 import (
+	"context"
 	"fmt"
+	"log"
+	"os"
+	"sync/atomic"
+	"time"
 
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -10,37 +15,100 @@ import (
 	"github.com/ovn-kubernetes/ovn-kubernetes-mcp/pkg/kubernetes/client"
 )
 
+// kubeconfigWatchInterval is how often the kubeconfig file is polled for changes.
+const kubeconfigWatchInterval = 5 * time.Second
+
 type Config struct {
 	Kubeconfig string
 }
 
 type MCPServer struct {
-	clientSet *client.OVNKMCPServerClientSet
+	clientSetPtr atomic.Pointer[client.OVNKMCPServerClientSet]
+	kubeconfig   string
 }
 
-func NewMCPServer(cfg Config) (*MCPServer, error) {
-	var config *rest.Config
-	var err error
-	if cfg.Kubeconfig != "" {
-		config, err = clientcmd.BuildConfigFromFlags("", cfg.Kubeconfig)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		config, err = rest.InClusterConfig()
-		if err != nil {
-			return nil, err
-		}
-	}
+// clientSet returns the current clientset, which may be hot-swapped by the
+// kubeconfig watcher goroutine.
+func (s *MCPServer) clientSet() *client.OVNKMCPServerClientSet {
+	return s.clientSetPtr.Load()
+}
 
-	clientSet, err := client.NewOVNKMCPServerClientSet(config)
+func NewMCPServer(ctx context.Context, cfg Config) (*MCPServer, error) {
+	clientSet, err := buildClientSet(cfg.Kubeconfig)
 	if err != nil {
 		return nil, err
 	}
 
-	return &MCPServer{
-		clientSet: clientSet,
-	}, nil
+	s := &MCPServer{kubeconfig: cfg.Kubeconfig}
+	s.clientSetPtr.Store(clientSet)
+
+	if cfg.Kubeconfig != "" {
+		go s.watchKubeconfig(ctx)
+	}
+
+	return s, nil
+}
+
+// buildClientSet builds a clientset from the given kubeconfig path. If the
+// path is empty, it falls back to in-cluster config.
+func buildClientSet(kubeconfig string) (*client.OVNKMCPServerClientSet, error) {
+	var config *rest.Config
+	var err error
+	if kubeconfig != "" {
+		config, err = clientcmd.BuildConfigFromFlags("", kubeconfig)
+	} else {
+		config, err = rest.InClusterConfig()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return client.NewOVNKMCPServerClientSet(config)
+}
+
+// watchKubeconfig polls the kubeconfig file for mtime changes and rebuilds
+// the clientset when the file is modified. Returns when ctx is cancelled.
+func (s *MCPServer) watchKubeconfig(ctx context.Context) {
+	lastMtime, err := kubeconfigMtime(s.kubeconfig)
+	if err != nil {
+		log.Printf("kubeconfig watcher: initial stat failed for %s: %v", s.kubeconfig, err)
+	}
+
+	ticker := time.NewTicker(kubeconfigWatchInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			mtime, err := kubeconfigMtime(s.kubeconfig)
+			if err != nil {
+				log.Printf("kubeconfig watcher: stat failed for %s: %v", s.kubeconfig, err)
+				continue
+			}
+			if mtime.Equal(lastMtime) {
+				continue
+			}
+			newClientSet, err := buildClientSet(s.kubeconfig)
+			if err != nil {
+				log.Printf("kubeconfig watcher: reload failed for %s: %v", s.kubeconfig, err)
+				continue
+			}
+			s.clientSetPtr.Store(newClientSet)
+			lastMtime = mtime
+			log.Printf("kubeconfig watcher: reloaded clientset from %s", s.kubeconfig)
+		}
+	}
+}
+
+// kubeconfigMtime returns the modification time of the kubeconfig file,
+// following symlinks.
+func kubeconfigMtime(path string) (time.Time, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return info.ModTime(), nil
 }
 
 func (s *MCPServer) AddTools(server *mcp.Server) {
